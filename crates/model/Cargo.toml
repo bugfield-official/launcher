@@ -1,0 +1,39 @@
+[package]
+name = "launcher-model"
+version = "1.0.0"
+description = "What the Bugfield launcher knows and decides: settings, servers, notices, starting the game, and the state of each screen"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Ways for tests to build what the screens show.
+testing = []
+
+[dependencies]
+fluent-bundle = "0.16"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+launcher-core = { path = "../core" }
+sdk-login = { path = "../sdk-login" }
+# The post-quantum hybrid key exchange (X25519MLKEM768) first, for ureq's TLS too.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shlex = "2"
+thiserror.workspace = true
+toml = "0.8"
+unic-langid = "0.9"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+launcher-model = { path = ".", features = ["testing"] }
+launcher-core = { path = "../core", features = ["testing"] }
+sha2.workspace = true

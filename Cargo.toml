@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/unity", "crates/core", "crates/model", "crates/launcher", "crates/sdk-login"]
+
+[workspace.package]
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-decode"] }
+sha2 = "0.11.1"
+thiserror = "2"

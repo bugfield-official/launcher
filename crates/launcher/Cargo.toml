@@ -1,0 +1,22 @@
+[package]
+name = "bugfield-launcher"
+version = "1.0.0"
+description = "The Bugfield launcher: pick a server, read its notices, and start OverField on it"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bugfield-launcher"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+launcher-core = { path = "../core" }
+launcher-model = { path = "../model" }
+log = { version = "0.4", features = ["std"] }
+shlex = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

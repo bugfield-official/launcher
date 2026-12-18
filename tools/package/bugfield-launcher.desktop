@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bugfield Launcher
+Comment=Installs, updates and starts the game
+Exec=bugfield-launcher
+Icon=bugfield-launcher
+Categories=Game;
+StartupWMClass=bugfield-launcher

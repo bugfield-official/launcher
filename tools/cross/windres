@@ -1,0 +1,22 @@
+#!/bin/bash
+# GNU windres, as embed-resource calls it, done by zig's resource compiler, so Windows
+# builds run on Linux without MinGW. embed-resource finds it through $RC (build-windows.sh).
+#   windres -V                                  -> names itself GNU windres
+#   windres --input F --output O --include-dir D --output-format=coff [-D X] [-I D]...
+set -eu
+input= output= args=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -V) echo "GNU windres (zig rc) stand-in"; exit 0 ;;
+        --input) input=$2; shift ;;
+        --output) output=$2; shift ;;
+        --include-dir|-I) args+=(/i "$2"); shift ;;
+        -D) args+=(/d "$2"); shift ;;
+        --output-format=coff) ;;
+        /?) echo "GNU windres (zig rc) stand-in"; exit 0 ;;
+        *) echo "windres stand-in: unsupported argument $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+[ -n "$input" ] && [ -n "$output" ] || { echo "windres stand-in: --input and --output are required" >&2; exit 2; }
+exec uvx --from cargo-zigbuild python -m ziglang rc /:output-format coff /:target x64 /fo "$output" "${args[@]}" -- "$input"

@@ -1,0 +1,21 @@
+[package]
+name = "launcher-core"
+version = "1.0.0"
+description = "Points an OverField client at a Bugfield server, and puts it back"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Builders for test configs, client bundles and game folders.
+testing = ["unity/testing"]
+
+[dependencies]
+crc32fast = "1.5"
+md-5 = "0.10"
+sha2.workspace = true
+thiserror.workspace = true
+unity = { path = "../unity" }
+
+[dev-dependencies]
+launcher-core = { path = ".", features = ["testing"] }

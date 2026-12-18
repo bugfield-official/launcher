@@ -1,0 +1,18 @@
+[package]
+name = "unity"
+version = "1.0.0"
+description = "Reads Unity bundles and serialized files, and patches bytes in place"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Builders for test bundles and serialized files.
+testing = []
+
+[dependencies]
+lz4_flex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+unity = { path = ".", features = ["testing"] }
