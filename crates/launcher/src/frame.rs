@@ -348,7 +348,8 @@ pub fn status_dot(status: Status) -> impl IntoElement {
 }
 
 /// Minimise or close, drawn by the launcher. On Windows the system handles them as caption
-/// buttons; elsewhere a click does the work.
+/// buttons, each covering the bar's drag area under it: of areas that overlap, the bar's would
+/// be taken. Elsewhere a click does the work.
 fn window_button(
     id: &'static str,
     path: &'static str,
@@ -363,7 +364,7 @@ fn window_button(
         .rounded(px(8.))
         .hover(|s| s.bg(rgba(HOVER_ON_ART)))
         .child(icon(path, 14., rgb(WHITE)))
-        .when(cfg!(windows), |d| d.window_control_area(area))
+        .when(cfg!(windows), |d| d.occlude().window_control_area(area))
         .when(!cfg!(windows), |d| {
             d.on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
