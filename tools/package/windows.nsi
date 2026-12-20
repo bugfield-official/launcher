@@ -6,7 +6,9 @@
 ; those out again, each by its name, and a folder only once it is empty. NEVER remove a folder with
 ; what is in it (RMDir /r) or by a pattern: a player may have chosen a folder with other things in it.
 ; The launcher is installed for one player, without administrator rights, and opens
-; when it is in place. A newer version goes over an older one.
+; when it is in place. A newer version goes over an older one. The launcher updates itself with it
+; (crates/model/src/self_update.rs): started with /UPDATE /D=<its folder>, it asks for no folder,
+; waits until the launcher has closed, and opens it again, also without a window (/S).
 
 Unicode true
 ManifestDPIAware true
@@ -14,6 +16,7 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !include MUI2.nsh
+!include FileFunc.nsh
 !include "${FILES}"
 
 !define NAME "Bugfield Launcher"
@@ -39,12 +42,32 @@ VIAddVersionKey LegalCopyright "Bugfield"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Choose where to put the launcher. You choose a folder for the game later, in the launcher."
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "The launcher is removed. The game, your settings and your logins stay."
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipFolder
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckFolder
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE English
+
+; 1 when the launcher updates itself.
+Var Update
+
+Function .onInit
+  StrCpy $Update 0
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+FunctionEnd
+
+Function SkipFolder
+  ${If} $Update = 1
+    Abort
+  ${EndIf}
+FunctionEnd
 
 ; Whether the launcher runs, in $0: its mutex is there (crates/launcher/src/main.rs), or Windows
 ; does not let its program be written to.
@@ -64,6 +87,17 @@ VIAddVersionKey LegalCopyright "Bugfield"
     ${EndIf}
   ${EndIf}
 !macroend
+
+; Gives the launcher that started this update half a minute to close.
+Function LetItClose
+  ${For} $3 1 150
+    !insertmacro LauncherRuns
+    ${If} $0 = 0
+      ${ExitFor}
+    ${EndIf}
+    Sleep 200
+  ${Next}
+FunctionEnd
 
 ; Asks to close the launcher until it is. Without a window to ask in (/S), gives up with exit
 ; code 2.
@@ -117,6 +151,9 @@ Section
     SetErrorLevel 3
     Quit
   ${EndIf}
+  ${If} $Update = 1
+    Call LetItClose
+  ${EndIf}
   !insertmacro WaitUntilClosed
   ClearErrors
   !insertmacro InstallFiles
@@ -145,6 +182,7 @@ SectionEnd
 
 Function .onInstSuccess
   ${IfNot} ${Silent}
+  ${OrIf} $Update = 1
     Exec '"$INSTDIR\${PROGRAM}"'
   ${EndIf}
 FunctionEnd

@@ -23,6 +23,7 @@ pub mod password;
 pub mod paths;
 pub mod pictures;
 pub mod proton;
+pub mod self_update;
 pub mod servers;
 pub mod settings;
 pub mod slideshow;

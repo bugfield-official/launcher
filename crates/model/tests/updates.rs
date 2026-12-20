@@ -13,7 +13,10 @@ type Launcher = Result<Option<NewLauncher>, LauncherUpdateError>;
 fn newer() -> Launcher {
     Ok(Some(NewLauncher {
         version: "1.1.0".into(),
-        url: "https://updates.example.net/Apps/linux/l.tar.gz".into(),
+        file: "l.AppImage".into(),
+        url: "https://updates.example.net/Apps/linux/l.AppImage".into(),
+        size: 1,
+        sha256: String::new(),
     }))
 }
 

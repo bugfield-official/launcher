@@ -192,12 +192,17 @@ import-no-steam-game = The Steam game's settings were not found.
 import-start-first = Start the game once from the launcher, close it, then import.
 import-close-game-first = Close the game first: it writes its settings back when it ends.
 version = Version { $version }
-# A newer launcher is out (the launcher does not install it itself). In the title bar; a click
-# opens its download in the browser.
-new-launcher = New launcher { $version }
-# On the About card, under this launcher's version.
+# A newer launcher is out. In the title bar; a click downloads it, and the launcher closes and
+# opens again as the new one.
+new-launcher = Update launcher to { $version }
+# On the About card, under this launcher's version, with the button that does the same.
 new-launcher-about = Launcher { $version } is out.
-new-launcher-download = Download
+new-launcher-update = Update
+# In both places while it downloads.
+new-launcher-coming = Updating launcher: { $percent }%
+# The game runs, or its files are being worked on.
+new-launcher-wait = Close the game and let downloads finish, then update the launcher.
+new-launcher-failed = The launcher was not updated. { $reason }
 # On the About card: the button, then what it found.
 check-updates = Check for updates
 updates-none = Everything is up to date.

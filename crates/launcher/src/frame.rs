@@ -260,9 +260,10 @@ impl Launcher {
 }
 
 impl Launcher {
-    /// "New launcher 0.2.0": filled like the Start button, so it is seen; a click opens its
-    /// download in the browser.
+    /// "Update launcher to 0.2.0": filled like the Start button, so it is seen; a click does it,
+    /// and the tag says how far it is.
     fn new_launcher_tag(&self, version: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = (self.launcher_coming_text()).unwrap_or_else(|| msg::new_launcher(version));
         div()
             .id("new-launcher")
             .h(px(TAG_HEIGHT))
@@ -278,8 +279,8 @@ impl Launcher {
             .cursor_pointer()
             // The bar moves the window; the tag is a button.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.t(&msg::new_launcher(version)))
-            .on_click(cx.listener(|this, _, _, cx| this.download_launcher(cx)))
+            .child(self.t(&label))
+            .on_click(cx.listener(|this, _, _, cx| this.update_launcher(cx)))
     }
 
     /// "Dev Mode", always in sight while it is on: a tiny outline in the game's teal, nothing

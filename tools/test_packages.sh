@@ -142,6 +142,37 @@ check "it has closed" timeout 60 bash -c 'while wine tasklist 2>/dev/null | grep
 check "then the update goes on" run "$installer" /S
 check "every file is there again" whole "$folder" "$program"
 
+# The launcher updates itself (crates/model/src/self_update.rs): the installer waits until it has
+# closed, goes over its folder, wherever that is, and opens it again. Things of the player's are in
+# that folder too; nothing on the disk changes but the launcher's own files, its Start menu entry
+# (written anew, with its date) and the log of the launcher opened again.
+log="$local_data/Bugfield/launcher.log"
+but_its_own() { disk | grep -vF -e "/Programs/Bugfield Launcher.lnk" -e "/Local/Bugfield/launcher.log" -e "/Local/Bugfield/launcher-prev.log"; }
+check "an update over an installed launcher" run "$installer" /S /UPDATE "/D=$(value InstallLocation)"
+closed() { timeout 60 bash -c 'while wine tasklist 2>/dev/null | grep -qi bugfield-launcher; do sleep 0.2; done'; }
+run taskkill /f /im bugfield-launcher.exe || true
+check "it is closed" closed
+check "every file is there" whole "$folder" "$program"
+but_its_own > "$try/updated"
+rm -f "$log"
+echo old > "$folder/icon.ico"
+wine "$try/running.exe" > /dev/null 2>&1 &
+check "it runs" timeout 60 bash -c 'until wine tasklist 2>/dev/null | grep -qi "^running.exe"; do sleep 0.2; done'
+wine "$installer" /S /UPDATE "/D=$(value InstallLocation)" > /dev/null 2>&1 &
+update=$!
+sleep 3
+check "an update waits while the launcher runs" grep -q old "$folder/icon.ico"
+run taskkill /f /im running.exe
+code=0
+wait "$update" || code=$?
+check "then it goes on and ends well, not with $code" test "$code" = 0
+check "the launcher opens again" timeout 60 bash -c 'until [ -f "$0" ]; do sleep 0.2; done' "$log"
+run taskkill /f /im bugfield-launcher.exe || true
+check "it is closed" closed
+check "every file is there again" whole "$folder" "$program"
+check "nothing else on the disk changed" diff "$try/updated" <(but_its_own)
+check "the player's file stays" grep -q mine "$folder/notes.txt"
+
 # The game, the settings and the logins are elsewhere, and the uninstaller leaves them.
 mkdir -p "$local_data/Bugfield" "$roaming/Bugfield" "$folder/game"
 for file in "$local_data/Bugfield/logins.toml" "$roaming/Bugfield/launcher.toml" "$folder/game/launcher.exe"; do

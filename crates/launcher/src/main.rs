@@ -29,6 +29,7 @@ use std::sync::Arc;
 use gpui_kit::component::Theme as KitTheme;
 use launcher_model::i18n::Catalog;
 use launcher_model::paths;
+use launcher_model::self_update;
 use launcher_model::settings;
 
 use crate::kit::{Kit, TEXT_FONT};
@@ -51,6 +52,9 @@ fn main() {
     logfile::start();
     #[cfg(windows)]
     announce_running();
+    if let Some(data) = paths::default_data_folder() {
+        self_update::tidy(&data);
+    }
     let settings_path = paths::default_settings_file();
     let (settings, note) = settings::load_noted(settings_path.as_deref());
     if let Some(note) = &note {

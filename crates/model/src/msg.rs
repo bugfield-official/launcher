@@ -171,7 +171,10 @@ messages! {
     version(version) = "version";
     new_launcher(version) = "new-launcher";
     new_launcher_about(version) = "new-launcher-about";
-    new_launcher_download = "new-launcher-download";
+    new_launcher_update = "new-launcher-update";
+    new_launcher_coming(percent) = "new-launcher-coming";
+    new_launcher_wait = "new-launcher-wait";
+    new_launcher_failed(reason) = "new-launcher-failed";
     check_updates = "check-updates";
     updates_none = "updates-none";
     updates_none_launcher = "updates-none-launcher";

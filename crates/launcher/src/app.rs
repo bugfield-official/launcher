@@ -25,7 +25,7 @@ use launcher_model::i18n::{Catalog, Text};
 use launcher_model::install::{self, InstallError, Source, free_space};
 use launcher_model::launch::{self, FolderStatus, LaunchError, NotReady, Play};
 use launcher_model::launch_options::LaunchOptions;
-use launcher_model::launcher_update::{self, NewLauncher};
+use launcher_model::launcher_update::{self, NewLauncher, RELEASE_KEY};
 use launcher_model::login::{Answered, LoginForm, Mode};
 use launcher_model::msg;
 use launcher_model::news;
@@ -34,6 +34,7 @@ use launcher_model::password::{PasswordForm, Whose};
 use launcher_model::paths::{self, Platform};
 use launcher_model::pictures::{self, Pictures};
 use launcher_model::proton::Proton;
+use launcher_model::self_update::{self, Installed};
 use launcher_model::servers::{ServerList, ServerLogin};
 use launcher_model::settings::{AfterStart, Runner, Settings, Theme};
 use launcher_model::slideshow::Slideshow;
@@ -127,6 +128,8 @@ pub struct Launcher {
     game_running: Arc<AtomicBool>,
     /// A newer launcher the chosen server's update host lists, once one is found.
     pub(crate) new_launcher: Option<NewLauncher>,
+    /// How far the newer launcher is, while it comes to take this one's place.
+    pub(crate) launcher_coming: Option<Arc<Progress>>,
     /// "Check for updates" is at work, then what it found (Settings).
     pub(crate) checking_updates: bool,
     pub(crate) updates_note: Option<Text>,
@@ -273,6 +276,7 @@ impl Launcher {
             dev_note: None,
             pictures: Pictures::default(),
             new_launcher: None,
+            launcher_coming: None,
             checking_updates: false,
             updates_note: None,
             blur: None,
@@ -1062,6 +1066,7 @@ impl Launcher {
                         &asked,
                         env!("CARGO_PKG_VERSION"),
                         Platform::current(),
+                        RELEASE_KEY,
                         NEWS_TIMEOUT,
                     )
                 })
@@ -1107,6 +1112,7 @@ impl Launcher {
                         &asked,
                         env!("CARGO_PKG_VERSION"),
                         Platform::current(),
+                        RELEASE_KEY,
                         NEWS_TIMEOUT,
                     );
                     let game = match game {
@@ -1142,11 +1148,84 @@ impl Launcher {
         .detach();
     }
 
-    /// Opens the newer launcher's download in the browser.
-    pub(crate) fn download_launcher(&mut self, cx: &mut Context<Self>) {
-        if let Some(new) = &self.new_launcher {
-            cx.open_url(&new.url);
+    /// Replaces this launcher with the newer one and opens that. One that was not installed from a
+    /// release (self_update::Installed) opens the download in the browser instead.
+    pub(crate) fn update_launcher(&mut self, cx: &mut Context<Self>) {
+        let Some(new) = self.new_launcher.clone() else {
+            return;
+        };
+        if self.launcher_coming.is_some() {
+            return;
         }
+        let Some((installed, data)) = Installed::here().zip(self.data.clone()) else {
+            cx.open_url(&new.url);
+            return;
+        };
+        // The game's login program is one of the launcher's files.
+        if self.game_running.load(Ordering::SeqCst) || self.home.is_busy() || self.working.is_some()
+        {
+            self.say_of_launcher(msg::new_launcher_wait(), cx);
+            return;
+        }
+        let progress = Arc::new(Progress::limited(self.speed.clone()));
+        self.launcher_coming = Some(progress.clone());
+        self.follow_launcher(cx);
+        let job = cx.background_executor().spawn(async move {
+            let bytes = self_update::download(&new, &progress, ACCOUNT_TIMEOUT)?;
+            self_update::put(&installed, &bytes, &data)
+        });
+        cx.spawn(async move |this, cx| {
+            let next = job.await.map_err(|e| e.text()).and_then(|next| {
+                (next.start()).map_err(|e| {
+                    msg::error_spawn(next.program.display().to_string(), e.to_string())
+                })
+            });
+            this.update(cx, |this, cx| {
+                this.launcher_coming = None;
+                match next {
+                    Ok(()) => cx.quit(),
+                    Err(why) => {
+                        let why = this.t(&why).to_string();
+                        this.say_of_launcher(msg::new_launcher_failed(why), cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A line about the launcher's own update, where its two buttons are: Home and the About card.
+    fn say_of_launcher(&mut self, text: Text, cx: &mut Context<Self>) {
+        self.updates_note = Some(text.clone());
+        self.home.set_message(Some(text));
+        cx.notify();
+    }
+
+    /// Draws the newer launcher's progress while it comes.
+    fn follow_launcher(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_EVERY).await;
+                let coming = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.launcher_coming.is_some()
+                });
+                if !coming.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// "Updating launcher: 40%", while the newer one comes.
+    pub(crate) fn launcher_coming_text(&self) -> Option<Text> {
+        let (done, total) = self.launcher_coming.as_ref()?.bytes();
+        Some(msg::new_launcher_coming(
+            (done * 100 / total.max(1)).to_string(),
+        ))
     }
 
     /// The banners' pictures: the ones shown now are wanted, then downloaded.

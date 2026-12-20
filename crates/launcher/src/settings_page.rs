@@ -507,12 +507,15 @@ impl Launcher {
                         )
                         .child(
                             div()
-                                .id("new-launcher-download")
+                                .id("new-launcher-update")
                                 .text_color(rgb(ACCENT))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
-                                .child(self.t(&msg::new_launcher_download()))
-                                .on_click(cx.listener(|this, _, _, cx| this.download_launcher(cx))),
+                                .child(
+                                    self.t(&(self.launcher_coming_text())
+                                        .unwrap_or_else(msg::new_launcher_update)),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.update_launcher(cx))),
                         ),
                 )
             })
