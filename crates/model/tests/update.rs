@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{dispatch, english, game};
 use launcher_core::content::{Content, Manifest};
@@ -413,8 +413,8 @@ fn sizes_read_as_kb_mb_and_gb() {
 #[test]
 fn no_part_file_stays_after_a_failed_update() {
     let root = shipped_game("update-no-part");
-    let (plan, _) = planned(&root, Vec::new(), 2);
-    let _ = download(&root, &plan, &Progress::default(), WAIT);
+    let (plan, _) = planned(&root, Vec::new(), 4); // Both not there, twice.
+    download(&root, &plan, &Progress::default(), WAIT).unwrap_err();
     let cache = root.join("launcher_Data/yoo/DefaultPackage/CacheFiles");
     let parts = walk(&cache)
         .into_iter()
@@ -468,6 +468,8 @@ enum Answer {
     AsAsked,
     /// 200 with the whole bundle's length, then the connection closes after this many bytes.
     CutAfter(usize),
+    /// As asked, but nothing more after this many bytes, the connection left open.
+    SilentAfter(usize),
     /// 200 with the whole bundle, whatever range was asked (a host without ranges).
     Whole,
     /// 206 starting at this byte, whatever was asked.
@@ -512,6 +514,7 @@ fn ranged_host(answers: Vec<Answer>) -> RangedHost {
     let handle = std::thread::spawn(move || {
         let mut answers = answers.into_iter();
         let mut asked = Vec::new();
+        let mut silent = Vec::new();
         loop {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
@@ -579,6 +582,21 @@ fn ranged_host(answers: Vec<Answer>) -> RangedHost {
                     let _ = out.write_all(head.as_bytes());
                     let _ = out.write_all(&data[..n]);
                     let _ = out.shutdown(std::net::Shutdown::Both);
+                }
+                Answer::SilentAfter(n) => {
+                    let at = from.unwrap_or(0);
+                    let (size, left) = (data.len(), data.len() - at);
+                    let head = match from {
+                        None => format!("HTTP/1.1 200 OK\r\nContent-Length: {left}\r\n\r\n"),
+                        Some(_) => format!(
+                            "HTTP/1.1 206 X\r\nContent-Length: {left}\r\n\
+                             Content-Range: bytes {at}-{}/{size}\r\n\r\n",
+                            size - 1
+                        ),
+                    };
+                    let _ = out.write_all(head.as_bytes());
+                    let _ = out.write_all(&data[at..at + n]);
+                    silent.push(out);
                 }
                 Answer::Whole => send(&mut out, "200 OK", "", &data),
                 Answer::StartingAt(at) => ranged(&mut out, at),
@@ -699,12 +717,12 @@ fn a_part_with_wrong_bytes_is_thrown_away_and_fetched_whole() {
 }
 
 #[test]
-fn a_failed_answer_keeps_what_came_for_the_next_update() {
+fn a_refused_file_keeps_what_came_for_the_next_update() {
     let root = shipped_game("update-resume-keep");
     fs::create_dir_all(map_part(&root).parent().unwrap()).unwrap();
     fs::write(map_part(&root), &map().data[..1000]).unwrap();
-    // The host is busy both tries: the update stops, the part stays for next time.
-    let (done, asked) = update_from(&root, vec![Answer::Status(503), Answer::Status(503)]);
+    // The host refuses it both tries: the update stops, the part stays for next time.
+    let (done, asked) = update_from(&root, vec![Answer::Status(403), Answer::Status(403)]);
     assert!(matches!(done, Err(UpdateError::Bundle { .. })), "{done:?}");
     assert_eq!(asked.len(), 2);
     assert_eq!(fs::read(map_part(&root)).unwrap(), &map().data[..1000]);
@@ -712,4 +730,86 @@ fn a_failed_answer_keeps_what_came_for_the_next_update() {
     let (done, asked) = update_from(&root, vec![]);
     assert_eq!(done, Ok(()));
     assert_eq!(asked, [Some("bytes=1000-".into())]);
+}
+
+// A lost connection is no failure: the download goes on by itself.
+
+#[test]
+fn a_connection_lost_again_and_again_only_costs_the_rest() {
+    let root = shipped_game("update-lost-often");
+    let began = Instant::now();
+    let host = ranged_host(vec![
+        Answer::CutAfter(10_000),
+        Answer::SilentAfter(20_000),
+        Answer::SilentAfter(1),
+        Answer::SilentAfter(5_000),
+    ]);
+    let plan = plan(&root, &served(host.port), WAIT).unwrap();
+    let progress = Progress::default();
+    download(&root, &plan, &progress, Duration::from_millis(300)).unwrap();
+    let from = |n: u32| Some(format!("bytes={n}-"));
+    assert_eq!(
+        host.asked(),
+        [None, from(10_000), from(30_000), from(30_001), from(35_001)]
+    );
+    assert_eq!(progress.bytes(), (plan.size(), plan.size()));
+    assert_eq!(progress.arrived(), None, "nothing is asked for any more");
+    assert!(names(&root, NEWER).is_empty());
+    // A silent connection costs its limit, and one that brought something no wait.
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+}
+
+#[test]
+fn a_host_in_trouble_is_asked_again_after_growing_waits() {
+    let root = shipped_game("update-host-trouble");
+    let began = Instant::now();
+    let answers = [500, 503].map(Answer::Status).to_vec();
+    let (done, asked) = update_from(&root, answers);
+    assert_eq!(done, Ok(()));
+    assert_eq!(asked, [None, None, None]);
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(3), "1 s, then 2 s: {took:?}");
+}
+
+#[test]
+fn a_refused_file_ends_the_wait_for_another() {
+    let root = shipped_game("update-lost-refused");
+    // The map's host is in trouble for good; the patch is not there.
+    let trouble = (0..20).map(|_| bundle_route(&map(), 503, Vec::new()));
+    let (plan, _) = planned(&root, trouble.collect(), 40);
+    let began = Instant::now();
+    match download(&root, &plan, &Progress::default(), WAIT) {
+        Err(UpdateError::Bundle { name, .. }) => assert_eq!(name, "codepatch.bundle"),
+        other => panic!("{other:?}"),
+    }
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn a_download_without_connection_can_be_paused() {
+    let root = shipped_game("update-lost-pause");
+    let host = ranged_host(vec![]);
+    let plan = plan(&root, &served(host.port), WAIT).unwrap();
+    host.asked(); // Gone from here on.
+    fs::create_dir_all(map_part(&root).parent().unwrap()).unwrap();
+    fs::write(map_part(&root), &map().data[..1000]).unwrap();
+    let progress = Progress::default();
+    let done = std::thread::scope(|scope| {
+        let going = scope.spawn(|| download(&root, &plan, &progress, WAIT));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!going.is_finished(), "it keeps trying");
+        progress.stop();
+        let asked = Instant::now();
+        let done = going.join().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(1), "at once");
+        done
+    });
+    assert_eq!(done, Err(UpdateError::Stopped));
+    assert_eq!(fs::read(map_part(&root)).unwrap(), &map().data[..1000]);
+    assert_eq!(
+        Content::of(&root).version().unwrap().as_deref(),
+        Some(SHIPPED)
+    );
 }

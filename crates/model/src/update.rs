@@ -15,7 +15,7 @@ use launcher_core::content::{Bundle, Content, Manifest, check_version};
 use crate::account::Served;
 use crate::i18n::Text;
 use crate::msg;
-use crate::transfer::{self, Place, agent, fetch};
+use crate::transfer::{self, Lost, Place, agent, fetch};
 
 pub use crate::transfer::{Progress, WORKERS};
 
@@ -153,9 +153,15 @@ impl Offer {
     ) -> Result<(), UpdateError> {
         transfer::all(bundles, progress, |bundle| {
             let url = format!("{}/{}.bundle", self.files, bundle.hash);
-            transfer::one(agent, &Place::whole(url), &bundle.name, progress, || {
-                content.receive(bundle)
-            })
+            let place = Place::whole(url);
+            transfer::one(
+                agent,
+                &place,
+                &bundle.name,
+                progress,
+                Lost::KeepTrying,
+                || content.receive(bundle),
+            )
         })
     }
 

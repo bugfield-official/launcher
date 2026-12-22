@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use launcher_core::receive::Receiving;
 
+#[cfg(doc)]
+use crate::speed::Meter;
 use crate::speed::SpeedLimit;
 use crate::update::UpdateError;
 
@@ -22,6 +24,10 @@ const LIST_BODY_TIME: Duration = Duration::from_secs(120);
 const BODY_GRACE: Duration = Duration::from_secs(30);
 const SLOWEST: u64 = 32 * 1024;
 const CHUNK: usize = 64 * 1024;
+/// The wait after a lost connection that brought nothing, twice as long each time ...
+const LOST_WAIT: Duration = Duration::from_secs(1);
+/// ... up to this.
+const LONGEST_LOST_WAIT: Duration = Duration::from_secs(60);
 /// How often one file is asked for again after the host said to wait.
 const BUSY_WAITS: usize = 10;
 /// The wait when the host names none, and the longest one taken.
@@ -36,6 +42,12 @@ pub struct Progress {
     /// The bytes are read here, not downloaded.
     checking: AtomicBool,
     stop: AtomicBool,
+    /// One of the files failed: the others are not waited for.
+    failed: AtomicBool,
+    /// Every byte the host sent, also those thrown away since.
+    arrived: AtomicU64,
+    /// Files being asked for now; none while those that came are put together.
+    asking: AtomicUsize,
     /// The pace it keeps, with every other download.
     speed: Arc<SpeedLimit>,
 }
@@ -54,6 +66,18 @@ impl Progress {
         self.checking.store(false, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
         self.done.store(done, Ordering::Relaxed);
+    }
+
+    /// `bytes` came from the host.
+    fn came(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+        self.arrived.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Every byte the host sent so far, for a [`Meter`]; `None` while nothing is asked of it.
+    pub fn arrived(&self) -> Option<u64> {
+        let asking = self.asking.load(Ordering::Relaxed) > 0;
+        asking.then(|| self.arrived.load(Ordering::Relaxed))
     }
 
     /// Begins reading through `total` bytes already here.
@@ -98,7 +122,8 @@ pub(crate) fn all<T: Sync>(
     one: impl Fn(&T) -> Result<(), UpdateError> + Sync,
 ) -> Result<(), UpdateError> {
     let next = AtomicUsize::new(0);
-    let failed = AtomicBool::new(false);
+    let failed = &progress.failed;
+    failed.store(false, Ordering::Relaxed);
     let first_error = Mutex::new(None);
     std::thread::scope(|scope| {
         for _ in 0..WORKERS.min(items.len()) {
@@ -143,29 +168,50 @@ impl Place {
     }
 }
 
+/// What a download does when the connection is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lost {
+    /// Goes on with the file as soon as it can, until asked to stop.
+    KeepTrying,
+    /// Counts it as a try.
+    GiveUp,
+}
+
 /// The file `name` at `place`, tried twice; `open` begins it or goes on with it. Its bytes count
 /// while they come and are taken back if it fails. A host that asks to wait is waited for, which
-/// is no try.
+/// is no try, and neither is a lost connection with [`Lost::KeepTrying`]: the file goes on at once
+/// when some of it came, else after a wait.
 pub(crate) fn one<R: Receiving>(
     agent: &ureq::Agent,
     place: &Place,
     name: &str,
     progress: &Progress,
+    lost: Lost,
     open: impl Fn() -> launcher_core::Result<R>,
 ) -> Result<(), UpdateError> {
+    let _asking = Asking::one(progress);
     let mut last = String::new();
-    let (mut tries, mut waits) = (0, 0);
+    let (mut tries, mut waits, mut lost_wait) = (0, 0, LOST_WAIT);
     while tries < 2 {
-        let mut counted = 0;
+        let mut counted = Counted::default();
         let result = receive(agent, place, open()?, progress, &mut counted);
         if result.is_err() {
-            progress.done.fetch_sub(counted, Ordering::Relaxed);
+            let bytes = counted.kept + counted.came;
+            progress.done.fetch_sub(bytes, Ordering::Relaxed);
         }
         match result {
             Ok(()) => return Ok(()),
             Err(UpdateError::Busy(wait)) if waits < BUSY_WAITS => {
                 waits += 1;
                 wait_out(wait, progress)?;
+            }
+            Err(UpdateError::Unreachable(_)) if lost == Lost::KeepTrying => {
+                if counted.came > 0 {
+                    lost_wait = LOST_WAIT;
+                } else {
+                    wait_out(lost_wait, progress)?;
+                    lost_wait = (lost_wait * 2).min(LONGEST_LOST_WAIT);
+                }
             }
             Err(e @ (UpdateError::Stopped | UpdateError::Game(_) | UpdateError::Busy(_))) => {
                 return Err(e);
@@ -182,11 +228,34 @@ pub(crate) fn one<R: Receiving>(
     })
 }
 
-/// Sits out `wait`, unless asked to stop.
+/// Counts a file as asked for until it is dropped.
+struct Asking<'a>(&'a Progress);
+
+impl<'a> Asking<'a> {
+    fn one(progress: &'a Progress) -> Self {
+        progress.asking.fetch_add(1, Ordering::Relaxed);
+        Asking(progress)
+    }
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.asking.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// The bytes of a file one try counted: those here before, and those it brought.
+#[derive(Debug, Default)]
+struct Counted {
+    kept: u64,
+    came: u64,
+}
+
+/// Sits out `wait`, unless asked to stop or another file failed.
 fn wait_out(wait: Duration, progress: &Progress) -> Result<(), UpdateError> {
     let until = Instant::now() + wait;
     loop {
-        if progress.stopping() {
+        if progress.stopping() || progress.failed.load(Ordering::Relaxed) {
             return Err(UpdateError::Stopped);
         }
         let left = until.saturating_duration_since(Instant::now());
@@ -216,12 +285,12 @@ fn receive<R: Receiving>(
     place: &Place,
     mut incoming: R,
     progress: &Progress,
-    counted: &mut u64,
+    counted: &mut Counted,
 ) -> Result<(), UpdateError> {
     let url = &place.url;
     let size = incoming.wanted();
     let kept = incoming.received();
-    *counted += kept;
+    counted.kept = kept;
     progress.done.fetch_add(kept, Ordering::Relaxed);
     if kept == size {
         return finish(incoming);
@@ -251,13 +320,18 @@ fn receive<R: Receiving>(
         (_, 200) if place.from.is_none() => {
             // The whole file came: its earlier bytes are not counted twice.
             incoming.restart()?;
-            *counted -= kept;
+            counted.kept = 0;
             progress.done.fetch_sub(kept, Ordering::Relaxed);
         }
         (_, 206) if starts_at(reply.headers().get("content-range"), at) => {}
         (_, 429) => {
             incoming.keep();
             return Err(busy(&reply));
+        }
+        (_, status @ 500..) => {
+            // The host's own trouble, which passes like a lost connection.
+            incoming.keep();
+            return Err(UpdateError::Unreachable(format!("{url}: status {status}")));
         }
         (_, status) => {
             if status == 206 || status == 416 {
@@ -294,8 +368,8 @@ fn receive<R: Receiving>(
             incoming.keep();
             return Err(UpdateError::Game(e.to_string()));
         }
-        *counted += n as u64;
-        progress.done.fetch_add(n as u64, Ordering::Relaxed);
+        counted.came += n as u64;
+        progress.came(n as u64);
         // Asked to stop meanwhile, it ends as the loop goes round.
         let _ = wait_out(progress.speed.came(n as u64, Instant::now()), progress);
     }
@@ -328,9 +402,12 @@ fn starts_at(range: Option<&ureq::http::HeaderValue>, at: u64) -> bool {
         .is_some_and(|(start, _)| start.trim().parse::<u64>() == Ok(at))
 }
 
+/// An agent that waits `timeout` for a connection, for an answer, and for each next bytes: a
+/// connection gone silent is a lost one.
 pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(timeout))
+        .timeout_per_read(Some(timeout))
         .timeout_recv_response(Some(timeout))
         .http_status_as_error(false)
         .build()

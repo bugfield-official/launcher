@@ -18,7 +18,7 @@ use crate::account::Served;
 use crate::i18n::Text;
 use crate::launcher_update::host_of;
 use crate::msg;
-use crate::transfer::{self, Place, Progress, agent, fetch};
+use crate::transfer::{self, Lost, Place, Progress, agent, fetch};
 use crate::update::{self, Offer, UpdateError, size_text};
 
 /// Room left on the disk beside the game: for the chunks on their way, and to spare.
@@ -345,7 +345,8 @@ fn download(
             url: format!("{}/{name}", source.files),
             from: (!gathering.is_whole_chunk(stretch)).then(|| stretch.from()),
         };
-        transfer::one(agent, &place, &name, progress, || gathering.receive(number))?;
+        let open = || gathering.receive(number);
+        transfer::one(agent, &place, &name, progress, Lost::KeepTrying, open)?;
         came(number)
     })?;
     Ok(())

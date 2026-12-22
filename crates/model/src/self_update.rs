@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::launcher_update::NewLauncher;
 use crate::paths::Platform;
-use crate::transfer::{self, Place, Progress};
+use crate::transfer::{self, Lost, Place, Progress};
 use crate::update::UpdateError;
 
 /// The installer, in the launcher's data folder while it is needed.
@@ -86,6 +86,7 @@ pub fn download(
         &place,
         &new.file,
         progress,
+        Lost::GiveUp,
         || Ok(Incoming::of(new, &kept)),
     )?;
     Ok(kept.into_inner().unwrap_or_else(PoisonError::into_inner))
