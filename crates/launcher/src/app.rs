@@ -38,7 +38,7 @@ use launcher_model::self_update::{self, Installed};
 use launcher_model::servers::{ServerList, ServerLogin};
 use launcher_model::settings::{AfterStart, Runner, Settings, Theme};
 use launcher_model::slideshow::Slideshow;
-use launcher_model::speed::{DownloadLimit, SpeedLimit};
+use launcher_model::speed::{DownloadLimit, Meter, SpeedLimit};
 use launcher_model::status;
 use launcher_model::update::{self, Progress, Readiness, UpdateError};
 use launcher_model::updates::{self, GameCheck};
@@ -697,6 +697,7 @@ impl Launcher {
         self.downloading = Some(progress);
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let mut meter = Meter::default();
             loop {
                 cx.background_executor().timer(PROGRESS_EVERY).await;
                 let going = this.update(cx, |this, cx| {
@@ -704,6 +705,8 @@ impl Launcher {
                         return false;
                     };
                     let (done, total) = progress.bytes();
+                    let pulse = meter.read(progress.arrived(), Instant::now());
+                    this.home.set_pulse(pulse);
                     this.home.install_progress(done, total);
                     this.home.update_progress(done, total);
                     this.home.repair_progress(progress.checking(), done, total);

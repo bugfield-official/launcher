@@ -8,6 +8,7 @@ use launcher_model::i18n::Catalog;
 use launcher_model::msg;
 use launcher_model::news::Notice;
 use launcher_model::servers::{CustomServer, Server, ServerList, ServerLogin};
+use launcher_model::speed::Pulse;
 use launcher_model::status::Status;
 use launcher_model::update::Readiness;
 
@@ -1447,6 +1448,20 @@ fn an_update_shows_its_progress_and_the_button_pauses_it() {
         Some(msg::status_downloading("256.0 MB", "1.0 GB", "25"))
     );
     assert_eq!(h.download_fraction(), Some(0.25));
+    // Nothing comes for a while, then it goes on.
+    h.set_pulse(Pulse::Silent);
+    assert_eq!(
+        h.status_line(),
+        Some(msg::status_no_data("256.0 MB", "1.0 GB", "25"))
+    );
+    assert_eq!(h.start_action(), StartAction::PauseUpdate);
+    h.set_pulse(Pulse::Speed(3 * 1024 * 1024 + 500 * 1024));
+    assert_eq!(
+        h.status_line(),
+        Some(msg::status_downloading_at(
+            "256.0 MB", "1.0 GB", "25", "3.5 MB"
+        ))
+    );
     // More than the total is shown as all of it.
     h.update_progress(5, 4);
     assert_eq!(h.download_fraction(), Some(1.0));

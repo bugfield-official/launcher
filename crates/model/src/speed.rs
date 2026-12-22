@@ -1,6 +1,7 @@
-//! The player's limit on the download speed: the number they typed, and the pace that holds every
-//! download under way to it together.
+//! The download speed: the player's limit (the number they typed, and the pace that holds every
+//! download under way to it together), and how fast one is ([`Meter`]).
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -99,5 +100,75 @@ impl SpeedLimit {
         let due = from + Duration::from_secs_f64(bytes as f64 / limit as f64);
         pace.due = Some(due);
         due.saturating_duration_since(now)
+    }
+}
+
+/// How fast a download is, from the bytes that arrived each time the window looks at it.
+#[derive(Debug, Default)]
+pub struct Meter {
+    /// When, and how many had arrived by then: the last [`MEASURED`].
+    seen: VecDeque<(Instant, u64)>,
+    /// When the last bytes were seen to come.
+    heard: Option<Instant>,
+    /// The speed told last, and when.
+    told: Option<(Instant, u64)>,
+}
+
+/// A speed is the average of the last seconds ...
+const MEASURED: Duration = Duration::from_secs(5);
+/// ... told once there are so many of them, and anew only as often, so that it can be read.
+const TOLD_EVERY: Duration = Duration::from_secs(1);
+/// A download without a byte for this long is [`Pulse::Silent`].
+const SILENCE: Duration = Duration::from_secs(10);
+
+/// How a download goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pulse {
+    /// Too new to tell.
+    #[default]
+    Unknown,
+    /// Bytes a second.
+    Speed(u64),
+    /// Nothing comes.
+    Silent,
+}
+
+impl Meter {
+    /// `arrived` bytes have come in all by `now`; `None`: nothing is asked for, and measuring
+    /// begins anew.
+    pub fn read(&mut self, arrived: Option<u64>, now: Instant) -> Pulse {
+        let Some(arrived) = arrived else {
+            *self = Meter::default();
+            return Pulse::Unknown;
+        };
+        let before = self.seen.back().map(|(_, bytes)| *bytes);
+        if before != Some(arrived) || self.heard.is_none() {
+            self.heard = Some(now);
+        }
+        self.seen.push_back((now, arrived));
+        // The oldest kept is the last one at least that old.
+        while (self.seen.get(1)).is_some_and(|(at, _)| now.duration_since(*at) >= MEASURED) {
+            self.seen.pop_front();
+        }
+        if self
+            .heard
+            .is_some_and(|at| now.duration_since(at) >= SILENCE)
+        {
+            self.told = None;
+            return Pulse::Silent;
+        }
+        if let Some((at, speed)) = self.told
+            && now.duration_since(at) < TOLD_EVERY
+        {
+            return Pulse::Speed(speed);
+        }
+        let (since, bytes) = self.seen[0];
+        let time = now.duration_since(since);
+        if time < TOLD_EVERY {
+            return Pulse::Unknown;
+        }
+        let speed = ((arrived - bytes) as f64 / time.as_secs_f64()) as u64;
+        self.told = Some((now, speed));
+        Pulse::Speed(speed)
     }
 }

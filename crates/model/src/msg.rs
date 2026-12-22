@@ -78,6 +78,10 @@ messages! {
     status_starting(server) = "status-starting";
     status_update_planning = "status-update-planning";
     status_downloading(done, total, percent) = "status-downloading";
+    /// The same, with how much comes a second.
+    status_downloading_at(done, total, percent, speed) = "status-downloading-at";
+    /// The same, while nothing comes.
+    status_no_data(done, total, percent) = "status-no-data";
     status_checking(done, total, percent) = "status-checking";
     update_done = "update-done";
     update_paused = "update-paused";

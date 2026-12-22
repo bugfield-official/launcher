@@ -15,6 +15,7 @@ use crate::i18n::Text;
 use crate::msg;
 use crate::news::Notice;
 use crate::servers::{CustomServer, Server, ServerList, ServerLogin};
+use crate::speed::Pulse;
 use crate::status::Status;
 use crate::update::{Readiness, size_text};
 
@@ -184,6 +185,8 @@ pub struct Home {
     install: InstallState,
     /// The chosen server's update host does not have the game.
     not_offered: bool,
+    /// How the download under way goes.
+    pulse: Pulse,
     /// The game asks for the chosen server; `None` while that is not known.
     patched: Option<bool>,
 }
@@ -222,6 +225,7 @@ impl Home {
             content: ContentState::Unknown,
             install: InstallState::None,
             not_offered: false,
+            pulse: Pulse::Unknown,
             patched: None,
         }
     }
@@ -654,6 +658,11 @@ impl Home {
         }
     }
 
+    /// How the download under way goes.
+    pub fn set_pulse(&mut self, pulse: Pulse) {
+        self.pulse = pulse;
+    }
+
     /// How far the install is.
     pub fn install_progress(&mut self, done: u64, total: u64) {
         if let InstallState::Installing { done: d, total: t } = &mut self.install {
@@ -788,6 +797,7 @@ impl Home {
 
     /// Work begins: the menu closes and the line above the start button is its own.
     fn begin_work(&mut self) {
+        self.pulse = Pulse::Unknown;
         self.menu = None;
         self.message = None;
         if matches!(self.phase, Phase::Failed(_)) {
@@ -1010,7 +1020,14 @@ impl Home {
                 InstallState::Repairing { checking: true, .. } => {
                     msg::status_checking(done, total, percent)
                 }
-                _ => msg::status_downloading(done, total, percent),
+                _ => match self.pulse {
+                    Pulse::Unknown => msg::status_downloading(done, total, percent),
+                    Pulse::Speed(bytes) => {
+                        let speed = size_text(bytes);
+                        msg::status_downloading_at(done, total, percent, speed)
+                    }
+                    Pulse::Silent => msg::status_no_data(done, total, percent),
+                },
             });
         }
         let name = self.selected().map(|s| s.name.as_str()).unwrap_or_default();

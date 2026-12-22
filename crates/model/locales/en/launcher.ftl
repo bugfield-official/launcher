@@ -74,6 +74,10 @@ patch-done = The game is set up for { $server }.
 status-update-planning = Checking what to download…
 # Sizes come written out, e.g. "340.2 MB" of "3.0 GB"; the percent is a whole number.
 status-downloading = Downloading { $done } of { $total } ({ $percent }%)
+# The speed comes written out too, e.g. "3.4 MB".
+status-downloading-at = Downloading { $done } of { $total } ({ $percent }%) · { $speed }/s
+# The connection is lost or silent; the launcher goes on by itself once it is back.
+status-no-data = Connection lost, trying again… { $done } of { $total } ({ $percent }%)
 update-done = The game is up to date.
 update-paused = Update paused: what came is kept for next time.
 update-unreachable = The update files did not come: { $detail }
