@@ -307,7 +307,10 @@ fn bring(
             return Err(e);
         }
         gathering = at.gather(&source.list, &gathering.left())?;
-        progress.begin(total - gathering.size_to_come() - newer, total);
+        // More than before when an earlier download left the wrong bytes.
+        let to_come = gathering.size_to_come() + newer;
+        let total = total.max(to_come);
+        progress.begin(total - to_come, total);
         download(source, &gathering, &agent, progress)?;
     }
     if let Some(offer) = &source.content {
