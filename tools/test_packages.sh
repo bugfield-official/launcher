@@ -149,7 +149,9 @@ check "every file is there again" whole "$folder" "$program"
 log="$local_data/Bugfield/launcher.log"
 but_its_own() { disk | grep -vF -e "/Programs/Bugfield Launcher.lnk" -e "/Local/Bugfield/launcher.log" -e "/Local/Bugfield/launcher-prev.log"; }
 check "an update over an installed launcher" run "$installer" /S /UPDATE "/D=$(value InstallLocation)"
+opened() { timeout 60 bash -c 'until [ -f "$0" ]; do sleep 0.2; done' "$log"; }
 closed() { timeout 60 bash -c 'while wine tasklist 2>/dev/null | grep -qi bugfield-launcher; do sleep 0.2; done'; }
+check "the launcher opens" opened
 run taskkill /f /im bugfield-launcher.exe || true
 check "it is closed" closed
 check "every file is there" whole "$folder" "$program"
@@ -166,7 +168,7 @@ run taskkill /f /im running.exe
 code=0
 wait "$update" || code=$?
 check "then it goes on and ends well, not with $code" test "$code" = 0
-check "the launcher opens again" timeout 60 bash -c 'until [ -f "$0" ]; do sleep 0.2; done' "$log"
+check "the launcher opens again" opened
 run taskkill /f /im bugfield-launcher.exe || true
 check "it is closed" closed
 check "every file is there again" whole "$folder" "$program"
