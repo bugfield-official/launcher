@@ -1,6 +1,6 @@
 [package]
 name = "bugfield-launcher"
-version = "1.0.1"
+version = "1.0.3"
 description = "The Bugfield launcher: pick a server, read its notices, and start OverField on it"
 edition.workspace = true
 license.workspace = true
